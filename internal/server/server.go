@@ -2422,7 +2422,12 @@ func handleFileRaw(state *State) http.HandlerFunc {
 			return
 		}
 
+		// Files next to a document are written by whoever wrote the repository, so an
+		// HTML or SVG file opened through a link must not run script in mo's origin,
+		// where it could call the API. Add rather than Set keeps the policy from withCSP.
+		w.Header().Add("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+
 		http.ServeFile(w, r, absPath)
 	}
 }
