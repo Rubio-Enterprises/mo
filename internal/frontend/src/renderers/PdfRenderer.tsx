@@ -50,6 +50,7 @@ export function PdfRenderer({ rawUrl, onContentRendered }: RawRendererProps) {
     <div ref={containerRef} className="flex flex-col items-center gap-4">
       <Document
         file={rawUrl}
+        suspense={false}
         onLoadSuccess={onDocumentLoadSuccess}
         onLoadError={onDocumentLoadError}
         loading={

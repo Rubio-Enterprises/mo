@@ -101,6 +101,17 @@ test.describe("mo SPA in the browser", () => {
     expect((html ?? "").toLowerCase()).toContain("<!doctype html>");
   });
 
+  test("renders a PDF file through the pdf.js worker", async ({ moServer, page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    const added = await moServer.addFile(testdata("sample.pdf"));
+
+    await page.goto(`${moServer.baseURL}/?file=${added.id}`);
+    await expect(page.locator(".react-pdf__Page canvas")).toHaveCount(1);
+    await expect(page.getByText(/Failed to load PDF/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test("sidebar toggle reveals/hides the sidebar", async ({ moServer, page }) => {
     await page.goto(moServer.baseURL);
     await expect(page.getByRole("heading", { name: "Initial" })).toBeVisible();
