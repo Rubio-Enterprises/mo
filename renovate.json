@@ -1,4 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>Rubio-Enterprises/.github"]
+  "extends": ["github>Rubio-Enterprises/.github"],
+  "packageRules": [
+    {
+      "description": "Hold goldmark v2: its author calls v2 early-stage and points users whose extensions lack v2 support to v1 (https://github.com/yuin/goldmark/blob/v2/README.md#v2-status), and v1 still gets releases (https://github.com/yuin/goldmark/releases/tag/v1.8.7). v2 also resolves entities and escapes in AST text, which changes the checkbox keys internal/server/checkbox.go derives from item text (https://github.com/Rubio-Enterprises/mo/blob/4b549bd45db914c1542ff8ffcc175ea91cfb9a72/internal/server/checkbox.go#L85-L88) and mo persists its checkbox overrides under (https://github.com/Rubio-Enterprises/mo/blob/4b549bd45db914c1542ff8ffcc175ea91cfb9a72/internal/server/server.go#L701-L703). Remove this rule when v1 stops getting fixes, or with a v2 migration that carries the persisted keys over.",
+      "matchDatasources": ["go"],
+      "matchPackageNames": ["github.com/yuin/goldmark"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }
