@@ -141,7 +141,7 @@ Frontend: Oxlint via `pnpm run lint` in `internal/frontend/`. Formatting via `pn
   It stores the main baseline without rerunning tests. The per-file table is intentionally
   omitted. For reporting failures and the trust boundary, read `.github/scripts/README.md`.
 - **Release**: tags matching `v*-strubio.*` trigger `.github/workflows/release.yml`. The `go generate` step (frontend build) runs before cross-platform Go builds; binaries are uploaded as a GitHub release and the `mo` formula in `Rubio-Enterprises/homebrew-tap` is rewritten in the same job. There is no tagpr and no goreleaser in this fork.
-- **License check**: `.github/workflows/scan.yml` runs Trivy's license scanner on PRs and pushes to `main`. It replaces the manually disabled upstream `trivy.yml` path so GitHub registers the preserved check as an active workflow.
+- **License check**: `bin/test.sh` runs `bin/check-licenses.sh` (Trivy's license scanner and the policy) on Linux and records it as the `licenses` JUnit case, so the required Test Gate fails a pull request that breaks the policy. `just check-licenses` runs it alone.
 - Central checks use locked image tools and locked macOS provisioning. Frontend asset
   generation belongs to the package concern, not test setup.
 
