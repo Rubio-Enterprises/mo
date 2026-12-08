@@ -1,6 +1,3 @@
-[workflows."scan.yml"]
-reason = "Scan Go and frontend dependency licenses against the existing policy."
-
 [workflows."release.yml"]
 reason = "Build release archives, publish assets and update the Homebrew tap."
 
