@@ -65,7 +65,7 @@ checksum = "sha256:1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a
 url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-darwin-arm64.tar.gz"
 
 [[tools."npm:pnpm"]]
-version = "12.26.0"
-aube = { path = ".mise/locks/npm-pnpm/12.26.0", digest = "sha256:7be1eac0179874c1306bc0c02df97252cc0527278b776ae99fbdb1f1c7dc2f9d" }
+version = "12.27.0"
+aube = { path = ".mise/locks/npm-pnpm/12.27.0", digest = "sha256:45001591849285a914e0a012ae579b13cf266643df7ac50f603fb0cc1f0bd5b9" }
 backend = "npm:pnpm"
-specifiers = ["12.26.0"]
+specifiers = ["12.27.0"]
