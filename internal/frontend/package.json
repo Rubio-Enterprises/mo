@@ -59,7 +59,7 @@
     "rollup-plugin-license": "3.7.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.3",
     "vitest": "5.1.2"
   },
   "packageManager": "pnpm@12.29.0"
