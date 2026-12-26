@@ -16,6 +16,8 @@ pre-commit:
     # upstream's configs; upstream formats only its src/, never the config files.
     - name: repo-oxfmt-fixer
       tags: [fixer]
+      # It formats all of src/, upstream's incoming files too.
+      skip: [merge]
       root: internal/frontend/
       run: pnpm run fmt
     - name: repo-oxfmt

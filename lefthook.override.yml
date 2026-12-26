@@ -19,6 +19,35 @@ pre-commit:
   parallel: false
   jobs:
     - name: fixers
+      # Upstream's files stay as upstream writes them, so that syncs merge; FORK.md lists what we
+      # changed in them. While a merge is open, nothing is rewritten at all. Remove `skip` once the
+      # base image contains https://github.com/Rubio-Enterprises/standards/pull/1161.
+      skip: [merge]
+      exclude:
+        # The shared entries: a list set here replaces them.
+        - "**/{pnpm-lock.yaml,package-lock.json,yarn.lock,bun.lock,uv.lock,Cargo.lock,poetry.lock,mise.lock}"
+        - "**/modify_*"
+        - "**/*.tmpl"
+        - "**/*.xcassets/**/Contents.json"
+        - ".github/actions/**/action.yml"
+        - "docs/codewiki/**/*.json"
+        # Upstream's files.
+        - "cmd/**"
+        - "internal/**"
+        - "version/**"
+        - "main.go"
+        - "testdata/**"
+        - "README.md"
+        - "CHANGELOG.md"
+        - "CREDITS"
+        - "Makefile"
+        - "go.mod"
+        - ".goreleaser.yml"
+        - ".golangci.yml"
+        - ".gostyle.yml"
+        - ".tagpr"
+        - ".github/copilot-instructions.md"
+        - ".github/release.yml"
       group:
         jobs:
           # Oxfmt and Oxlint own the frontend's JS/TS and the JSON inside its src/; Biome formats

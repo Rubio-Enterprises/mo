@@ -30,6 +30,8 @@ This repository uses a single-context domain documentation layout. See `docs/age
 
 ## What is mo
 
+This is a fork that agents sync with upstream. A change of behaviour that upstream does not have needs a row in `FORK.md` in the same pull request, or a later sync may drop it.
+
 This repository is a fork of `k1LoW/mo`. `mo` is a CLI tool that opens Markdown files in a browser with live-reload. It runs a Go HTTP server that embeds a React SPA as a single binary. The Go module is `github.com/k1LoW/mo`.
 
 ## Build & Run
