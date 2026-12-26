@@ -9,6 +9,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -75,10 +76,15 @@ class Mo {
   }
 
   /** The status mo answers with, for a request that names `host`. */
-  async status(host: string, path = "/", headers: Record<string, string> = {}): Promise<number> {
+  async status(
+    host: string,
+    path = "/",
+    headers: Record<string, string> = {},
+    method = "GET",
+  ): Promise<number> {
     return new Promise((res, rej) => {
       httpRequest(
-        { host: "127.0.0.1", port: this.port, path, headers: { ...headers, Host: host } },
+        { host: "127.0.0.1", port: this.port, path, method, headers: { ...headers, Host: host } },
         (r) => {
           r.resume();
           res(r.statusCode ?? 0);
@@ -253,6 +259,21 @@ test.describe("who may use the server", () => {
     }
   });
 
+  test("another site cannot change anything, even with the secret", async ({ mo }) => {
+    const id = mo.open(mo.write("a.md", "# A\n"))["a.md"];
+    const own = `localhost:${mo.port}`;
+    const file = `/_/api/groups/default/files/${id}`;
+    const secret = { "X-Mo-Token": mo.token() };
+    const foreign = [{ "Sec-Fetch-Site": "cross-site" }, { Origin: "https://other.example" }];
+    for (const from of foreign) {
+      expect(await mo.status(own, file, { ...secret, ...from }, "DELETE")).toBe(403);
+    }
+    expect(await mo.status(own, `${file}/content`, secret)).toBe(200);
+    const page = { "Sec-Fetch-Site": "same-origin", Origin: `http://${own}` };
+    expect(await mo.status(own, file, { ...secret, ...page }, "DELETE")).toBeLessThan(300);
+    expect(await mo.status(own, `${file}/content`, secret)).toBe(404);
+  });
+
   test("--trusted-host lets the named proxy through, and no one else", async ({ mo }) => {
     mo.open("--trusted-host", "docs.example", "--trusted-host", "docs.example:8443", mo.write("a.md", "# A\n"));
     const check = async () => {
@@ -291,6 +312,33 @@ test.describe("who may use the server", () => {
     const response = await page.goto(`http://other.localhost:${mo.port}/`);
     expect(response?.status()).toBe(403);
   });
+});
+
+test("a watched folder skips what Git ignores, and --no-ignore outlives a restart", async ({ mo }) => {
+  mkdirSync(join(mo.dir, ".git"));
+  mo.write(".gitignore", "drafts.md\n");
+  mo.write("notes.md", "# Notes\n");
+  mo.write("drafts.md", "# Drafts\n");
+  const names = async () => {
+    const r = await fetch(`${mo.url}/_/api/groups`, { headers: { "X-Mo-Token": mo.token() } });
+    const groups = (await r.json()) as { name: string; files: { name: string }[] }[];
+    return Object.fromEntries(groups.map((g) => [g.name, g.files.map((f) => f.name).sort()]));
+  };
+  mo.open("-w", mo.dir);
+  mo.open("-w", "--no-ignore", "-t", "all", mo.dir);
+  expect(await names()).toEqual({ default: ["notes.md"], all: ["drafts.md", "notes.md"] });
+
+  // A new file goes to the groups that want it, also after the session came back.
+  const [before] = mo.pids();
+  expect(mo.run("--restart").status).toBe(0);
+  await expect.poll(() => mo.pids().filter((p) => p !== before).length).toBe(1);
+  appendFileSync(join(mo.dir, ".gitignore"), "later.md\n");
+  mo.run("--shutdown");
+  await expect.poll(() => mo.pids().length).toBe(0);
+  mo.open(mo.write("named.md", "# Named\n"));
+  mo.write("later.md", "# Later\n");
+  const all = ["drafts.md", "later.md", "named.md", "notes.md"];
+  await expect.poll(names).toEqual({ default: ["named.md", "notes.md"], all });
 });
 
 test("two starts at once leave one server, with the files of both", async ({ mo }) => {
