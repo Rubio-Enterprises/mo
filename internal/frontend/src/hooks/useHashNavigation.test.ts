@@ -237,4 +237,44 @@ describe("useHashNavigation", () => {
 
     expect(heading.scrollIntoView).toHaveBeenCalled();
   });
+
+  it("lands on the heading of a link that changed the URL without a history event", () => {
+    const container = makeContainer();
+    placeAt(container, 0);
+    const { result, rerender } = renderForFile(container, "file1");
+
+    window.history.pushState(null, "", "/?file=file2#usage");
+    result.current.followUrlHash();
+    rerender({ id: "file2" });
+    placeAt(addHeading("usage"), 300);
+    result.current.onContentRendered();
+
+    expect(container.scrollTop).toBe(300);
+  });
+
+  it("scrolls at once when such a link names a heading of the rendered file", () => {
+    const heading = addHeading("usage");
+    const { result } = renderForFile(makeContainer(), "file1");
+
+    window.history.pushState(null, "", "/?file=file1#usage");
+    result.current.followUrlHash();
+
+    expect(heading.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("forgets an earlier link's heading when the next link has none", () => {
+    const container = makeContainer();
+    placeAt(container, 0);
+    const { result, rerender } = renderForFile(container, "file1");
+
+    window.history.pushState(null, "", "/?file=file2#usage");
+    result.current.followUrlHash();
+    window.history.pushState(null, "", "/?file=file2");
+    result.current.followUrlHash();
+    rerender({ id: "file2" });
+    placeAt(addHeading("usage"), 300);
+    result.current.onContentRendered();
+
+    expect(container.scrollTop).toBe(0);
+  });
 });

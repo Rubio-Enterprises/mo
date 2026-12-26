@@ -197,6 +197,22 @@ test.describe("moving between files", () => {
     await expect(page.getByRole("button", { name: "Go forward" })).toBeDisabled();
   });
 
+  test("a link to a heading in another file opens at that heading", async ({ mo, page }) => {
+    const id = mo.open(join(mo.dir, "one.md"))["one.md"];
+    await page.goto(`${mo.url}/?file=${id}`);
+    const link = page.getByRole("link", { name: "to the details" });
+    const href = await link.getAttribute("href");
+    await link.click();
+    const details = page.getByRole("heading", { name: "Details" });
+    await expect.poll(() => offset(details).then(Math.abs)).toBeLessThan(60);
+    expect(new URL(page.url()).hash).toBe("#details");
+
+    // The same link in a new tab, where the server first has to find the file.
+    await page.goto(mo.url + href);
+    await expect.poll(() => offset(details).then(Math.abs)).toBeLessThan(60);
+    expect(new URL(page.url()).hash).toBe("#details");
+  });
+
   test("the page keeps its place when the file is saved", async ({ mo, page }) => {
     const path = join(mo.dir, "one.md");
     const id = mo.open(path)["one.md"];

@@ -232,6 +232,12 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  const { followUrlHash, onContentRendered: applyHashOnRender } = useHashNavigation(
+    scrollContainer,
+    activeGroup,
+    activeFileId,
+  );
+
   // A relative Markdown link opened in a new tab lands here with from/open params
   // because the target file has no ID until the server resolves it. Resolve it once
   // on load, then rewrite the URL to the canonical ?file= form.
@@ -248,13 +254,14 @@ export function App() {
         relativeOpen.current = null;
         setInitialFileId(entry.id);
         window.history.replaceState(null, "", `${buildFileUrl(group, entry.id)}${rel.hash}`);
+        followUrlHash();
         loadGroups();
       })
       .catch(() => {
         relativeOpen.current = null;
         window.history.replaceState(null, "", groupToPath(group));
       });
-  }, [loadGroups]);
+  }, [loadGroups, followUrlHash]);
 
   // User-initiated navigation (file/group selection) calls pushState directly at
   // the call site. This effect only reconciles the URL with state for automatic
@@ -453,12 +460,6 @@ export function App() {
     activeFileId,
   );
 
-  const { onContentRendered: applyHashOnRender } = useHashNavigation(
-    scrollContainer,
-    activeGroup,
-    activeFileId,
-  );
-
   const onContentRendered = useCallback(() => {
     restoreScrollOnRender();
     applyHashOnRender();
@@ -487,10 +488,11 @@ export function App() {
         nav.navigate(current);
       }
       window.history.pushState(null, "", `${buildFileUrl(activeGroup, fileId)}${hash}`);
+      followUrlHash();
       setActiveFileId(fileId);
       setPendingSearchHeading(searchHeading);
     },
-    [activeGroup, getCurrentNavEntry, nav],
+    [activeGroup, followUrlHash, getCurrentNavEntry, nav],
   );
 
   const handleFileOpened = useCallback(

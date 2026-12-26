@@ -78,6 +78,18 @@ export function useHashNavigation(
     };
   }, []);
 
+  // Links between files change the URL with pushState or replaceState, which fire
+  // neither popstate nor hashchange. Call this right after, so the heading in the
+  // new URL is reached once its file has rendered.
+  const followUrlHash = useCallback(() => {
+    pendingRef.current = null;
+    const id = headingIdFromHash(window.location.hash);
+    if (!id) return;
+    const fileId = currentFileId();
+    if (renderedFileRef.current === fileId && scrollToHeading(id)) return;
+    pendingRef.current = { group: parseGroupFromPath(window.location.pathname), fileId, id };
+  }, []);
+
   const onContentRendered = useCallback(() => {
     const { scrollContainer: sc, activeFileId: fileId } = latestRef.current;
     renderedFileRef.current = fileId;
@@ -99,5 +111,5 @@ export function useHashNavigation(
     }
   }, []);
 
-  return { onContentRendered };
+  return { followUrlHash, onContentRendered };
 }
