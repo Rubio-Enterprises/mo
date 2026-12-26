@@ -56,8 +56,10 @@ The dev image pins Go, Node and pnpm in `image/mise.toml`. `just setup` installs
 - `--bind` / `-b` — Bind address (default: `localhost`). Non-loopback addresses expose mo to the network **without authentication** (confirmation prompt shown).
 - `--open` — Always open browser
 - `--no-open` — Never open browser
-- `--watch` / `-w` — Glob pattern to watch for matching files (repeatable)
-- `--unwatch` — Remove a watched glob pattern (repeatable)
+- `--watch` / `-w` — Treat the directories and globs in the arguments as patterns to watch
+- `--unwatch` — Stop watching the directories or globs in the arguments
+- `--recursive` / `-R` — Include subdirectories when an argument is a directory
+- `--no-ignore` — Include files that Git ignores when a directory or glob is expanded
 - `--close` — Close files instead of opening them
 - `--status` — Show status of all running mo servers
 - `--shutdown` — Shut down the running mo server
@@ -65,7 +67,10 @@ The dev image pins Go, Node and pnpm in `image/mise.toml`. `just setup` installs
 - `--clear` — Clear saved session (restarts server if running)
 - `--foreground` — Run mo server in foreground (do not background)
 - `--json` — Output structured data as JSON to stdout
-- `--dangerously-allow-remote-access` — Allow remote access without authentication (trusted networks only)
+- `--dangerously-allow-remote-access` — Accept every `Host` name and skip the confirmation for a non-loopback bind (trusted networks only)
+- `--trusted-host` — One more `Host` name to accept, for a reverse proxy in front of mo (repeatable)
+
+A file piped to standard input is uploaded to the server (`cmd/stdin.go`).
 
 ## Architecture
 
@@ -75,6 +80,7 @@ The dev image pins Go, Node and pnpm in `image/mise.toml`. `just setup` installs
 - `internal/server/server.go` — HTTP server, state management (mutex-guarded), SSE for live-reload, file watcher (fsnotify). All API routes use `/_/` prefix to avoid collision with SPA route paths (group names).
 - `internal/static/static.go` — `go:generate` runs the frontend build, then `go:embed` embeds the output from `internal/static/dist/`.
 - `internal/frontend/` — Vite + React 19 + TypeScript + Tailwind CSS v4 SPA. Build output goes to `internal/static/dist/` (configured in `vite.config.ts`).
+- `internal/gitignore/` — Answers whether Git ignores a path, by reading the ignore files and the index itself. It never runs `git`. Directories and patterns skip ignored files; a file named on the command line always opens.
 - `internal/backup/` — State persistence for open files/groups using atomic JSON writes to `$XDG_STATE_HOME/mo/backup/`. Enables session restoration across server restarts.
 - `internal/logfile/` — Rotating JSON logging to `$XDG_STATE_HOME/mo/log/` (max 10MB, 3 backups, 7-day retention).
 - `internal/xdg/` — XDG Base Directory helper. `StateHome()` returns `$XDG_STATE_HOME` or default `~/.local/state`.
@@ -85,25 +91,25 @@ The dev image pins Go, Node and pnpm in `image/mise.toml`. `just setup` installs
 - Package manager: **pnpm** (version specified in `internal/frontend/package.json` `packageManager` field)
 - Markdown rendering: `react-markdown` + `remark-gfm` + `rehype-raw` + `rehype-slug` (heading IDs) + `@shikijs/rehype` (syntax highlighting) + `mermaid` (diagram rendering)
 - SPA routing via `window.location.pathname` (no router library)
-- Key components: `App.tsx` (routing/state), `Sidebar.tsx` (file list with flat/tree view, resizable, drag-and-drop reorder), `TreeView.tsx` (tree view with collapsible directories), `MarkdownViewer.tsx` (rendering + raw view toggle), `TocPanel.tsx` (table of contents, resizable), `GroupDropdown.tsx` (group switcher), `FileContextMenu.tsx` (shared kebab menu for file operations), `WidthToggle.tsx` (wide/narrow content width toggle)
-- Custom hooks: `useSSE.ts` (SSE subscription with auto-reconnect), `useApi.ts` (typed API fetch wrappers), `useActiveHeading.ts` (scroll-based active heading tracking via IntersectionObserver)
+- Key components: `App.tsx` (routing/state), `Sidebar.tsx` (file list with flat/tree view, resizable, drag-and-drop reorder), `TreeView.tsx` (tree view with collapsible directories), `FileViewer.tsx` (loads a file and frames its renderer), `renderers/` (one renderer for each kind of file, listed in `registry.ts`), `TocPanel.tsx` (table of contents, resizable), `GroupDropdown.tsx` (group switcher), `FileContextMenu.tsx` (shared kebab menu for file operations), `WidthToggle.tsx` (wide/narrow content width toggle)
+- Custom hooks: `useSSE.ts` (SSE subscription with auto-reconnect), `useApi.ts` (typed API fetch wrappers), `useActiveHeading.ts` (scroll-based active heading tracking via IntersectionObserver), `useScrollRestoration.ts` (keeps the place across reloads), `useHashNavigation.ts` (goes to the heading in the URL), `useNavigationHistory.ts` (the back and forward buttons)
 - Utilities: `buildTree.ts` (converts flat file list to hierarchical tree with common prefix removal and single-child directory collapsing)
 - Theme: GitHub-style light/dark via CSS custom properties (`--color-gh-*`) in `internal/frontend/src/styles/app.css`, toggled by `data-theme` attribute on `<html>`. UI components use Tailwind classes like `bg-gh-bg-sidebar`, `text-gh-text-secondary`, etc.
 - Toggle button pattern: `RawToggle.tsx` and `TocToggle.tsx` follow the same style (`bg-transparent border border-gh-border rounded-md p-1.5 text-gh-text-secondary`). Header buttons (`ViewModeToggle`, `ThemeToggle`, `WidthToggle`, sidebar toggle) use `text-gh-header-text` instead. New buttons should match the appropriate variant.
 
 ## Key Design Patterns
 
-- **Single instance**: CLI probes `/_/api/status` on the target port via `probeServer()`. If already running, pushes files via `POST /_/api/files` and exits.
+- **Single instance**: CLI probes `/_/api/status` on the target port via `probeServer()`. If already running, pushes files via `POST /_/api/groups/{group}/files` and exits.
 - **File IDs**: Files get deterministic string IDs derived from the SHA-256 hash of the absolute path (first 8 hex characters). IDs are stable across server restarts, enabling deep linking. The frontend primarily references files by ID. Absolute paths are available via `FileEntry.path` for display (e.g., tooltip, tree view).
 - **Tab groups**: Files are organized into named groups. Group name maps to the URL path (e.g., `/design`). Default group name is `"default"`.
 - **Live-reload via SSE**: fsnotify watches files; `file-changed` events trigger frontend to re-fetch content by file ID.
 - **Sidebar view modes**: Flat (default, with drag-and-drop reorder via dnd-kit) and tree (hierarchical directory view). View mode is persisted per-group in localStorage. Collapsed directory state is managed inside `TreeView` and also persisted per-group.
 - **Resizable panels**: Both `Sidebar.tsx` (left) and `TocPanel.tsx` (right) use the same drag-to-resize pattern with localStorage persistence. Left sidebar uses `e.clientX`, right panel uses `window.innerWidth - e.clientX`.
-- **Toolbar buttons in content area**: The toolbar column (ToC + Raw toggles) lives inside `MarkdownViewer.tsx`, positioned with `shrink-0 flex flex-col gap-2 -mr-4 -mt-4` to align with the header.
+- **Toolbar buttons in content area**: The toolbar column (ToC + Raw toggles) lives inside `FileViewer.tsx`, positioned with `shrink-0 flex flex-col gap-2 -mr-4 -mt-4` to align with the header.
 - **State persistence**: Server state (files, groups, patterns) is backed up to `$XDG_STATE_HOME/mo/backup/mo-<port>.json` via `internal/backup`. On `--restart`, the server reloads this state to preserve the session. When starting a new server, backup is always restored and merged with CLI-specified files/patterns (restored entries first, CLI entries appended, duplicates skipped). The backup file is preserved across clean `--shutdown` and is only removed via the `--clear` path in the CLI.
-- **Glob pattern watching**: `--watch` registers glob patterns that are expanded to matching files and monitored for new files via fsnotify directory watches. Patterns are stored with reference-counted directory watches (`watchedDirs map[string]int`). `--unwatch` removes patterns and decrements watch ref counts. Groups persist as long as they have files or patterns.
+- **Glob pattern watching**: `--watch` registers glob patterns that are expanded to matching files and monitored for new files via fsnotify directory watches. Patterns are stored with reference-counted directory watches (`watchedDirs map[string]int`). `--unwatch` removes patterns and decrements watch ref counts. Each pattern remembers whether it was added with `--no-ignore`, also in the saved session. Groups persist as long as they have files or patterns.
 - **localStorage conventions**: All keys use `mo-` prefix (e.g., `mo-sidebar-width`, `mo-sidebar-viewmode`, `mo-sidebar-tree-collapsed`, `mo-theme`). Read patterns use `try/catch` around `JSON.parse` with fallback defaults.
-- **API authentication**: On startup the server mints a random per-server token (`internal/token`), persists it `0600` to `$XDG_STATE_HOME/mo/token/mo-<port>.token`, and calls `state.SetAuth()`. The `withAuth` middleware (in `NewHandler`) requires the token on all `/_/` requests via the `X-Mo-Token` header (used by the CLI, which injects it through a `tokenRoundTripper` on its `http.Client`) or the `mo_token` cookie (a `SameSite=Strict; HttpOnly` cookie issued to the same-origin SPA on any non-`/_/` response). This blocks cross-site/CSRF abuse of the localhost API (a malicious page can't read the token file or send the SameSite cookie) **without** restricting which local files can be opened — that arbitrary-path capability is core to mo. `withAuth` also enforces a loopback `Host` allowlist (DNS-rebinding defense) for non-remote binds. The token file is removed on `--clear`. Auth is disabled when no token is set (tests use `NewHandler` without `SetAuth`); `MO_DISABLE_AUTH=1` disables it at runtime for the cross-origin `pnpm run dev` proxy workflow (never set it otherwise).
+- **API authentication**: On startup the server mints a random per-server token (`internal/token`), persists it `0600` to `$XDG_STATE_HOME/mo/token/mo-<port>.token`, and calls `state.SetAuth()`. The `withAuth` middleware (in `NewHandler`) requires the token on all `/_/` requests via the `X-Mo-Token` header (used by the CLI, which injects it through a `tokenRoundTripper` on its `http.Client`) or the `mo_token` cookie (a `SameSite=Strict; HttpOnly` cookie issued to the same-origin SPA on any non-`/_/` response). This blocks cross-site/CSRF abuse of the localhost API (a malicious page can't read the token file or send the SameSite cookie) **without** restricting which local files can be opened — that arbitrary-path capability is core to mo. `withAuth` also enforces a loopback `Host` allowlist (DNS-rebinding defense) for non-remote binds, which `--trusted-host` extends. Upstream's `WithLoopbackHostOnly` stays unused, because it would refuse a trusted proxy. Behind `withAuth`, upstream's `http.CrossOriginProtection` also refuses changes that another site asks for. The token file is removed on `--clear`. Auth is disabled when no token is set (tests use `NewHandler` without `SetAuth`); `MO_DISABLE_AUTH=1` disables it at runtime for the cross-origin `pnpm run dev` proxy workflow (never set it otherwise).
 
 ## API Conventions
 
@@ -112,16 +118,20 @@ All internal endpoints use `/_/api/` prefix and SSE uses `/_/events`. The `/_/` 
 Key endpoints:
 
 - `GET /_/api/groups` — List all groups with files
-- `POST /_/api/files` — Add file
-- `DELETE /_/api/files/{id}` — Remove file
-- `GET /_/api/files/{id}/content` — File content (markdown)
-- `PUT /_/api/files/{id}/group` — Move file to another group
-- `PUT /_/api/reorder` — Reorder files in a group (group name in body)
-- `POST /_/api/files/open` — Open relative file link
+- `POST /_/api/groups/{group}/files` — Add file
+- `POST /_/api/groups/{group}/files/upload` — Add content without a file on disk
+- `DELETE /_/api/groups/{group}/files/{id}` — Remove file
+- `GET /_/api/groups/{group}/files/{id}/content` — File content (text)
+- `GET /_/api/groups/{group}/files/{id}/raw` — The file itself; `/raw/{path}` serves a file next to it
+- `/_/api/groups/{group}/files/{id}/checkboxes` — Read, set and clear ticks
+- `PUT /_/api/groups/{group}/files/{id}/group` — Move file to another group
+- `PUT /_/api/groups/{group}/reorder` — Reorder files in a group
+- `POST /_/api/groups/{group}/files/open` — Open relative file link
+- `GET /_/api/search` — Search the contents of open files
 - `POST /_/api/patterns` — Add glob watch pattern
 - `DELETE /_/api/patterns` — Remove glob watch pattern
 - `GET /_/api/status` — Server status (version, pid, groups with patterns)
-- `GET /_/events` — SSE (event types: `update`, `file-changed`, `restart`)
+- `GET /_/events` — SSE (event types: `update`, `file-changed`, `checkbox-changed`, `restart`)
 
 ## Linting
 
