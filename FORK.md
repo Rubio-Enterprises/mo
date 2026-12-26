@@ -52,4 +52,4 @@ Mode: merge. Upstream branch: `main`.
 - When `RestoreData` changes, keep `CheckboxOverrides` in it, and pass it through `loadRestoreData`, `startServer` and `startBackground`.
 - Set `Version` to the new upstream version with `-strubio.1`.
 - Do not call `WithLoopbackHostOnly`. Upstream's host check knows no `--trusted-host`, and it would refuse the proxy. Ours covers what it does.
-- Take upstream's `package.json`, `go.mod` and locks, add the packages that only we use (`renovate.json` names them), then make the locks new.
+- Take upstream's `package.json`, `go.mod` and locks, add the packages that only we use (`renovate.json` names them), then make the locks new. Upstream's lock can bring back older packages with known holes: run `pnpm audit` in `internal/frontend`, and raise those in the lock.
