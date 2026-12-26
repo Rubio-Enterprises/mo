@@ -154,4 +154,30 @@ describe("FileContextMenu", () => {
     // The element should contain the menu items.
     expect(within(menuRef.current as HTMLElement).getByText("Open in new tab")).toBeInTheDocument();
   });
+
+  it("closes on Escape and returns focus to the toggle", async () => {
+    const { handlers } = renderMenu({ isOpen: true });
+    screen.getByText("Copy link").focus();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(handlers.onToggle).toHaveBeenCalledWith("abc12345");
+    expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus();
+  });
+
+  it("ignores Escape while closed", async () => {
+    const { handlers } = renderMenu({ isOpen: false });
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(handlers.onToggle).not.toHaveBeenCalled();
+  });
+
+  it("ignores other keys while open", async () => {
+    const { handlers } = renderMenu({ isOpen: true });
+
+    await userEvent.keyboard("{Enter}");
+
+    expect(handlers.onToggle).not.toHaveBeenCalled();
+  });
 });

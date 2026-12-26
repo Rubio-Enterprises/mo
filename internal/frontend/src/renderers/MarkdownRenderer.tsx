@@ -916,7 +916,7 @@ export function MarkdownRenderer({
 
   return (
     <div ref={articleRef} className="relative overflow-visible">
-      <div className="pointer-events-none absolute inset-0 z-10 overflow-visible">
+      <div className="pointer-events-none absolute inset-0 z-10 overflow-visible [overflow-anchor:none]">
         {searchHitMarkers.map((marker, index) => (
           <div
             key={`${marker.top}:${marker.height}:${index}`}

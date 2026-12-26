@@ -1,4 +1,4 @@
 allowBuilds:
   esbuild: true
-executionEnv:
-  nodeVersion: 22.16.0
+overrides:
+  katex: ^0.18.8

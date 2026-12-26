@@ -396,7 +396,7 @@ func TestPostPatterns(t *testing.T) {
 		mux := http.NewServeMux()
 		mux.HandleFunc("POST /_/api/patterns", func(w http.ResponseWriter, r *http.Request) {
 			defer r.Body.Close()
-			var body map[string]string
+			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode request: %v", err)
 				return
@@ -1484,13 +1484,16 @@ func TestRun_AddWatchPatternToExistingGroup(t *testing.T) {
 			t.Errorf("pattern token = %q, want %q", got, wantToken)
 		}
 		defer r.Body.Close()
-		var body map[string]string
+		var body struct {
+			Pattern string `json:"pattern"`
+			Group   string `json:"group"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request: %v", err)
 			return
 		}
-		seenPattern = body["pattern"]
-		seenGroup = body["group"]
+		seenPattern = body.Pattern
+		seenGroup = body.Group
 		if err := json.NewEncoder(w).Encode(server.AddPatternResponse{}); err != nil {
 			t.Errorf("encode response: %v", err)
 		}

@@ -1,5 +1,78 @@
 # Changelog
 
+## [v1.8.2](https://github.com/k1LoW/mo/compare/v1.8.1...v1.8.2) - 2026-11-17
+
+## [v1.8.1](https://github.com/k1LoW/mo/compare/v1.8.0...v1.8.1) - 2026-11-17
+
+### Dependency Updates ⬆️
+- chore(deps): bump the dependencies group in /internal/frontend with 11 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/328
+- chore(deps): bump golang.org/x/text from 0.43.0 to 0.44.0 in the dependencies group by @dependabot[bot] in https://github.com/k1LoW/mo/pull/326
+- chore(deps): bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/327
+
+## [v1.8.0](https://github.com/k1LoW/mo/compare/v1.7.0...v1.8.0) - 2026-11-10
+
+### Breaking Changes 🛠
+- feat: exclude git-ignored files by default and add --no-ignore flag by @kromiii in https://github.com/k1LoW/mo/pull/319
+### Dependency Updates ⬆️
+- chore(deps): bump the dependencies group across 1 directory with 13 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/321
+- chore(deps): bump github.com/bmatcuk/doublestar/v4 from 4.10.3 to 4.10.4 in the dependencies group by @dependabot[bot] in https://github.com/k1LoW/mo/pull/320
+- chore(deps): bump the dependencies group in /internal/frontend with 9 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/324
+- chore(deps): bump Songmu/tagpr from 1.21.2 to 1.21.4 in the dependencies group across 1 directory by @dependabot[bot] in https://github.com/k1LoW/mo/pull/317
+### Other Changes
+- refactor(gitignore): evaluate ignore rules with go-git, not the git command by @k1LoW in https://github.com/k1LoW/mo/pull/325
+
+## [v1.7.0](https://github.com/k1LoW/mo/compare/v1.6.9...v1.7.0) - 2026-10-21
+
+### New Features 🎉
+- feat(frontend): reflect table of contents clicks in the URL hash by @ChrisJr404 in https://github.com/k1LoW/mo/pull/271
+### Fix bug 🐛
+- fix(frontend): render math with the same KaTeX version as its stylesheet by @k1LoW in https://github.com/k1LoW/mo/pull/316
+### Dependency Updates ⬆️
+- chore(deps-dev): bump vite from 8.3.0 to 8.3.3 in /internal/frontend by @dependabot[bot] in https://github.com/k1LoW/mo/pull/305
+- chore(deps): bump the dependencies group across 1 directory with 3 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/301
+- chore(deps): bump the dependencies group across 1 directory with 3 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/300
+- chore(deps-dev): bump the dependencies group across 1 directory with 2 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/308
+- chore(deps): bump katex from 0.18.7 to 0.18.8 in /internal/frontend by @dependabot[bot] in https://github.com/k1LoW/mo/pull/307
+- fix(frontend): bump mermaid and refresh transitive deps for security advisories by @k1LoW in https://github.com/k1LoW/mo/pull/314
+### Other Changes
+- fix: reduce sidebar Tab stops and keep focus rings inside rows by @nacal in https://github.com/k1LoW/mo/pull/297
+- fix(frontend): finish the sidebar keyboard a11y follow-ups from #297 by @k1LoW in https://github.com/k1LoW/mo/pull/309
+- fix(frontend): restore the saved scroll position before the URL hash on reload by @k1LoW in https://github.com/k1LoW/mo/pull/310
+- fix(frontend): scroll to the heading when back/forward changes the hash by @k1LoW in https://github.com/k1LoW/mo/pull/311
+- fix(frontend): land on the hash heading across files and close the file menu on Escape by @k1LoW in https://github.com/k1LoW/mo/pull/312
+- fix(frontend): keep a landed heading in place while content above it renders by @k1LoW in https://github.com/k1LoW/mo/pull/313
+- chore(frontend): move pnpm settings out of the package.json pnpm field by @k1LoW in https://github.com/k1LoW/mo/pull/315
+
+## [v1.6.9](https://github.com/k1LoW/mo/compare/v1.6.8...v1.6.9) - 2026-09-28
+
+### Dependency Updates ⬆️
+- chore(deps): bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/285
+- chore(deps): bump the dependencies group across 1 directory with 3 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/289
+- chore(deps): bump the dependencies group across 1 directory with 15 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/290
+### Other Changes
+- fix(server): use errors.AsType for the MaxBytesError check by @k1LoW in https://github.com/k1LoW/mo/pull/282
+- ci: report the coverage of a pull request as well by @k1LoW in https://github.com/k1LoW/mo/pull/284
+- ci: generate CREDITS with gocredits v1.0.0 from a make target by @k1LoW in https://github.com/k1LoW/mo/pull/291
+- chore: raise the go directive to 1.26.8 by @k1LoW in https://github.com/k1LoW/mo/pull/292
+
+## [v1.6.8](https://github.com/k1LoW/mo/compare/v1.6.7...v1.6.8) - 2026-09-07
+
+### New Features 🎉
+- fix(server): follow symlink directories in recursive patterns by @conao3 in https://github.com/k1LoW/mo/pull/275
+### Fix bug 🐛
+- Fix cross-platform path separator in file tree by @tobiashochguertel in https://github.com/k1LoW/mo/pull/272
+- fix(server): correct watch and pattern bookkeeping around symlink aliases by @k1LoW in https://github.com/k1LoW/mo/pull/280
+### Dependency Updates ⬆️
+- chore(deps): bump mermaid from 11.16.0 to 11.16.1 in /internal/frontend by @dependabot[bot] in https://github.com/k1LoW/mo/pull/266
+- chore(deps): bump the dependencies group in /internal/frontend with 12 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/265
+- chore(deps): bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/264
+- chore(deps): bump the dependencies group across 1 directory with 15 updates by @dependabot[bot] in https://github.com/k1LoW/mo/pull/278
+- chore(deps): bump golang.org/x/text from 0.40.0 to 0.41.0 in the dependencies group by @dependabot[bot] in https://github.com/k1LoW/mo/pull/269
+- chore(deps): bump Songmu/tagpr from 1.20.1 to 1.20.2 in the dependencies group by @dependabot[bot] in https://github.com/k1LoW/mo/pull/277
+### Other Changes
+- feat(server): return path segments for the file tree, keep path OS-native by @k1LoW in https://github.com/k1LoW/mo/pull/281
+- ci: run tests on windows-latest by @ShortArrow in https://github.com/k1LoW/mo/pull/279
+
 ## [v1.6.7](https://github.com/k1LoW/mo/compare/v1.6.6...v1.6.7) - 2026-08-03
 
 ### Fix bug 🐛

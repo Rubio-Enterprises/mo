@@ -6,10 +6,12 @@ import { TreeView } from "./TreeView";
 import type { FileEntry, Group } from "../hooks/useApi";
 
 function makeFile(overrides: Partial<FileEntry>): FileEntry {
+  const path = overrides.path ?? "/x.md";
   return {
     name: overrides.name ?? "x.md",
     id: overrides.id ?? "id-" + Math.random().toString(36).slice(2, 8),
-    path: overrides.path ?? "/x.md",
+    path,
+    segments: path.split("/").filter(Boolean),
     type: "markdown",
     ...overrides,
   };
