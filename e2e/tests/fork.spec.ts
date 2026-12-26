@@ -203,7 +203,7 @@ test.describe("moving between files", () => {
     await expect(page.getByRole("button", { name: "Go forward" })).toBeDisabled();
   });
 
-  test("a link to a heading in another file opens at that heading", async ({ mo, page }) => {
+  test("a link to a heading in another file opens at that heading", async ({ mo, page, context }) => {
     const id = mo.open(join(mo.dir, "one.md"))["one.md"];
     await page.goto(`${mo.url}/?file=${id}`);
     const link = page.getByRole("link", { name: "to the details" });
@@ -214,9 +214,12 @@ test.describe("moving between files", () => {
     expect(new URL(page.url()).hash).toBe("#details");
 
     // The same link in a new tab, where the server first has to find the file.
-    await page.goto(mo.url + href);
-    await expect.poll(() => offset(details).then(Math.abs)).toBeLessThan(60);
-    expect(new URL(page.url()).hash).toBe("#details");
+    // It must be a new one: this tab would return to the place it was at.
+    const tab = await context.newPage();
+    await tab.goto(mo.url + href);
+    const there = tab.getByRole("heading", { name: "Details" });
+    await expect.poll(() => offset(there).then(Math.abs)).toBeLessThan(60);
+    expect(new URL(tab.url()).hash).toBe("#details");
   });
 
   test("the page keeps its place when the file is saved", async ({ mo, page }) => {
@@ -342,6 +345,8 @@ test("a watched folder skips what Git ignores, and --no-ignore outlives a restar
 });
 
 test("two starts at once leave one server, with the files of both", async ({ mo }) => {
+  // More than two, because two starts do not always meet.
+  const names = Array.from({ length: 8 }, (_, i) => `${i}.md`);
   const start = (name: string) =>
     new Promise<number | null>((res) => {
       spawn(MO_BIN, ["-p", String(mo.port), "--no-open", mo.write(name, `# ${name}\n`)], {
@@ -349,16 +354,42 @@ test("two starts at once leave one server, with the files of both", async ({ mo 
         stdio: "ignore",
       }).on("exit", res);
     });
-  expect(await Promise.all([start("a.md"), start("b.md")])).toEqual([0, 0]);
+  expect(await Promise.all(names.map(start))).toEqual(names.map(() => 0));
 
   // One secret, and it is the one of the server that answers.
   const res = await fetch(`${mo.url}/_/api/groups`, { headers: { "X-Mo-Token": mo.token() } });
   expect(res.status).toBe(200);
   const groups = (await res.json()) as { files: { name: string }[] }[];
-  expect(groups.flatMap((g) => g.files.map((f) => f.name)).sort()).toEqual(["a.md", "b.md"]);
+  expect(groups.flatMap((g) => g.files.map((f) => f.name)).sort()).toEqual(names);
 
   const left = spawnSync("sh", ["-c", `ps -eo args | grep -c "[m]o --port ${mo.port} "`], {
     encoding: "utf-8",
   });
   expect(left.stdout.trim()).toBe("1");
+});
+
+test("a start that loses the port leaves the secret of the running server alone", async ({ mo }) => {
+  mo.open(mo.write("a.md", "# A\n"));
+  const secret = mo.token();
+  const saved = mo.write("saved.json", JSON.stringify({ groups: { default: [join(mo.dir, "a.md")] } }));
+  // The process a start leaves behind is called like this. It does not look for a server first.
+  const loser = mo.run("--foreground", "--no-open", "--restore", saved);
+  expect(loser.status).not.toBe(0);
+  expect(mo.token()).toBe(secret);
+  expect(await mo.status(`localhost:${mo.port}`, "/_/api/groups", { "X-Mo-Token": secret })).toBe(200);
+});
+
+test("--status finds a server that runs with --foreground, without its port", async ({ mo }) => {
+  const server = spawn(
+    MO_BIN,
+    ["-p", String(mo.port), "--no-open", "--foreground", mo.write("a.md", "# A\n")],
+    { env: mo.env, stdio: "ignore" },
+  );
+  try {
+    const status = () =>
+      spawnSync(MO_BIN, ["--status"], { env: mo.env, encoding: "utf-8" }).stdout;
+    await expect.poll(status).toContain(`http://localhost:${mo.port} (pid ${server.pid}`);
+  } finally {
+    server.kill();
+  }
 });
