@@ -28,6 +28,7 @@ import (
 
 	"github.com/k1LoW/donegroup"
 	"github.com/k1LoW/mo/internal/backup"
+	"github.com/k1LoW/mo/internal/gitignore"
 	"github.com/k1LoW/mo/internal/logfile"
 	"github.com/k1LoW/mo/internal/server"
 	"github.com/k1LoW/mo/internal/token"
@@ -72,6 +73,7 @@ var (
 	jsonOutput                   bool
 	dangerouslyAllowRemoteAccess bool
 	trustedHosts                 []string
+	noIgnore                     bool
 )
 
 var rootCmd = &cobra.Command{
@@ -207,11 +209,14 @@ func init() {
 	rootCmd.Flags().BoolVar(&closeFiles, "close", false, "Close files instead of opening them")
 	rootCmd.Flags().BoolVar(&clearBackup, "clear", false, "Clear saved session for the specified port")
 	rootCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output structured data as JSON to stdout")
+	rootCmd.Flags().BoolVar(&noIgnore, "no-ignore", false, "Do not exclude git-ignored files when expanding directory and glob arguments (including --watch). For a watched pattern, the last setting wins")
 	rootCmd.Flags().BoolVar(&dangerouslyAllowRemoteAccess, "dangerously-allow-remote-access", false, "Allow remote access without authentication. Recommended only for trusted networks.")
 	rootCmd.Flags().StringArrayVar(&trustedHosts, "trusted-host", nil, "Additional Host header value to accept when mo is reached through a trusted reverse proxy such as Tailscale Serve (repeatable; include the port unless it is the scheme default, e.g. host.example.ts.net:8443). Loopback hosts stay accepted and the DNS-rebinding allowlist still rejects every other Host.")
 }
 
 func run(cmd *cobra.Command, args []string) (retErr error) {
+	clear(noIgnorePatterns)
+
 	// Set up the log file whenever a server may be started (regardless of
 	// foreground mode) so that --status can discover it via the log directory.
 	// We skip this only for client-side commands that do not start a server.
@@ -373,6 +378,7 @@ func run(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	setNoIgnore(target, noIgnore, patterns...)
 
 	if watchMode && len(patterns) == 0 {
 		if len(files) > 0 {
@@ -389,6 +395,9 @@ func run(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		if watchMode {
 			return fmt.Errorf("cannot use --watch (-w) with redirected stdin")
+		}
+		if noIgnore {
+			return fmt.Errorf("cannot use --no-ignore with redirected stdin")
 		}
 		name, content, err := readStdin(os.Stdin)
 		if err != nil {
@@ -469,6 +478,7 @@ func run(cmd *cobra.Command, args []string) (retErr error) {
 		slog.Warn("failed to load backup", "error", err)
 	}
 	restoredFiles, restoredPatterns, restoredUploads := filterValidRestoreData(&rd)
+	restoreNoIgnore(rd.NoIgnorePatterns, target, patterns)
 	var uploadedFiles []server.UploadedFileData
 	if len(restoredFiles) > 0 || len(restoredPatterns) > 0 || len(restoredUploads) > 0 {
 		slog.Info("restoring session from backup", "port", port)
@@ -575,7 +585,65 @@ func loadRestoreData(path string) (map[string][]string, map[string][]string, []s
 	if err := json.Unmarshal(data, &rd); err != nil {
 		return nil, nil, nil, nil, err
 	}
+	for group, pats := range rd.NoIgnorePatterns {
+		markNoIgnore(group, pats...)
+	}
 	return rd.Groups, rd.Patterns, rd.UploadedFiles, rd.CheckboxOverrides, nil
+}
+
+// noIgnorePatterns records the watch patterns (by group) that opted out of
+// git-ignore filtering. The pattern lists travel through the CLI as plain
+// strings, so the opt-out is tracked here and handed to the server when each
+// pattern is registered, and persisted in the restore data.
+var noIgnorePatterns = map[string]map[string]struct{}{}
+
+func markNoIgnore(group string, patterns ...string) {
+	setNoIgnore(group, true, patterns...)
+}
+
+// setNoIgnore records whether each pattern opts out of git-ignore filtering,
+// replacing any earlier setting for it.
+func setNoIgnore(group string, on bool, patterns ...string) {
+	for _, p := range patterns {
+		if !on {
+			delete(noIgnorePatterns[group], p)
+			continue
+		}
+		if noIgnorePatterns[group] == nil {
+			noIgnorePatterns[group] = make(map[string]struct{})
+		}
+		noIgnorePatterns[group][p] = struct{}{}
+	}
+}
+
+// restoreNoIgnore marks the patterns the backup recorded as opted out, except
+// the ones given on this command line, whose setting comes from this
+// invocation's --no-ignore.
+func restoreNoIgnore(saved map[string][]string, group string, cliPatterns []string) {
+	for g, pats := range saved {
+		for _, p := range pats {
+			if g == group && slices.Contains(cliPatterns, p) {
+				continue
+			}
+			markNoIgnore(g, p)
+		}
+	}
+}
+
+func isNoIgnore(group, pattern string) bool {
+	_, ok := noIgnorePatterns[group][pattern]
+	return ok
+}
+
+func noIgnoreSnapshot() map[string][]string {
+	if len(noIgnorePatterns) == 0 {
+		return nil
+	}
+	snapshot := make(map[string][]string, len(noIgnorePatterns))
+	for group, pats := range noIgnorePatterns {
+		snapshot[group] = slices.Sorted(maps.Keys(pats))
+	}
+	return snapshot
 }
 
 func isLoopbackBind(bind string) bool {
@@ -753,8 +821,13 @@ func markdownGlobFor(recursive bool) string {
 }
 
 func expandGlobPattern(absPattern string) ([]string, error) {
-	base, rel := doublestar.SplitPattern(filepath.ToSlash(absPattern))
-	rels, err := doublestar.Glob(os.DirFS(base), rel, doublestar.WithFilesOnly())
+	baseSlash, rel := doublestar.SplitPattern(filepath.ToSlash(absPattern))
+	base := filepath.FromSlash(baseSlash)
+	var checker *gitignore.Checker
+	if !noIgnore {
+		checker = gitignore.NewChecker(base)
+	}
+	rels, err := doublestar.Glob(checker.DirFS(base), rel, doublestar.WithFilesOnly())
 	if err != nil {
 		return nil, fmt.Errorf("failed to expand glob %s: %w", absPattern, err)
 	}
@@ -813,10 +886,12 @@ func postPatterns(client *http.Client, addr, group string, patterns []string) ([
 	var entries []deeplinkEntry
 	added := 0
 	for _, pat := range patterns {
-		body, err := json.Marshal(map[string]string{
-			"pattern": pat,
-			"group":   group,
-		})
+		payload := map[string]any{
+			"pattern":  pat,
+			"group":    group,
+			"noIgnore": isNoIgnore(group, pat),
+		}
+		body, err := json.Marshal(payload)
 		if err != nil {
 			return entries, added, fmt.Errorf("failed to encode request for pattern %q: %w", pat, err)
 		}
@@ -1459,7 +1534,7 @@ func startServer(ctx context.Context, addr string, filesByGroup map[string][]str
 	var patternsAdded int
 	for group, pats := range patternsByGroup {
 		for _, pat := range pats {
-			entries, err := state.AddPattern(pat, group)
+			entries, err := state.AddPattern(pat, group, server.WithNoIgnore(isNoIgnore(group, pat)))
 			if err != nil {
 				slog.Warn("failed to add pattern", "pattern", pat, "error", err)
 				continue
@@ -1611,7 +1686,7 @@ func stopSpawnedProcess(proc *os.Process) {
 }
 
 func startBackground(addr string, filesByGroup map[string][]string, patternsByGroup map[string][]string, uploadedFiles []server.UploadedFileData, checkboxOverrides map[string]map[string]bool) error {
-	restoreFile, err := server.WriteRestoreFile(server.RestoreData{Groups: filesByGroup, Patterns: patternsByGroup, UploadedFiles: uploadedFiles, CheckboxOverrides: checkboxOverrides})
+	restoreFile, err := server.WriteRestoreFile(server.RestoreData{Groups: filesByGroup, Patterns: patternsByGroup, NoIgnorePatterns: noIgnoreSnapshot(), UploadedFiles: uploadedFiles, CheckboxOverrides: checkboxOverrides})
 	if err != nil {
 		return err
 	}

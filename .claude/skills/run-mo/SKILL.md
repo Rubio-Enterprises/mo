@@ -28,7 +28,7 @@ make build
 Runs `go generate` to build the frontend, then `go build`, producing `./mo`. Verify:
 
 ```bash
-./mo --version    # → mo version 1.6.7-strubio.1  (v<upstream>-strubio.<fork rebuild>)
+./mo --version    # → mo version 1.8.2-strubio.1  (v<upstream>-strubio.<fork rebuild>)
 ```
 
 ## Run (agent path)
@@ -74,7 +74,7 @@ The `/_/` API requires the per-server token (header `X-Mo-Token`), persisted at
 
 ```bash
 TOKEN=$(cat "$XDG_STATE_HOME/mo/token/mo-$PORT.token")
-ID=$(curl -s "http://127.0.0.1:$PORT/_/api/files" \
+ID=$(curl -s "http://127.0.0.1:$PORT/_/api/groups/default/files" \
        -H "X-Mo-Token: $TOKEN" -H "Content-Type: application/json" \
        -d "{\"path\":\"$PWD/testdata/mermaid-flowchart.md\"}" | jq -r .id)
 

@@ -40,20 +40,16 @@ fmt-check:
 	cd internal/frontend && pnpm install && pnpm run fmt:check
 
 depsdev:
-	go install github.com/Songmu/gocredits/cmd/gocredits@latest
-	# gostyle must be built with a Go >= the repo's language version (go.mod: go 1.26),
-	# or its go/analysis type-checker rejects the code ("requires newer Go version").
-	# gostyle's own go.mod pins an older toolchain, so set a floor here; `+auto` still
-	# upgrades if a future dependency needs newer.
-	GOTOOLCHAIN=go1.26.0+auto go install github.com/k1LoW/gostyle@latest
+	go install github.com/k1LoW/gostyle@latest
 
-credits: depsdev generate
-	go mod download
-	gocredits -w .
+credits: generate
+	go install github.com/Songmu/gocredits/cmd/gocredits@v1.0.0
+	gocredits . > CREDITS
 	printf "\n================================================================\n\n" >> CREDITS
 	cat internal/frontend/CREDITS_FRONTEND >> CREDITS
 
-prerelease_for_tagpr: credits
+prerelease_for_tagpr:
+	$(MAKE) credits
 	git add CHANGELOG.md CREDITS go.mod go.sum
 
 .PHONY: default ci generate test e2e build dev screenshot lint fmt fmt-check depsdev credits prerelease_for_tagpr

@@ -20,6 +20,7 @@ import { useSSE } from "./hooks/useSSE";
 import { useFileDrop } from "./hooks/useFileDrop";
 import { useActiveHeading } from "./hooks/useActiveHeading";
 import { useScrollRestoration, SCROLL_SESSION_KEY } from "./hooks/useScrollRestoration";
+import { useHashNavigation } from "./hooks/useHashNavigation";
 import type { FileEntry, Group, SearchResult } from "./hooks/useApi";
 import {
   fetchGroups,
@@ -40,6 +41,7 @@ import {
 } from "./utils/groups";
 import { isMarkdownFile } from "./utils/filetype";
 import { formatFileLabel } from "./utils/fileLabel";
+import { jumpToHeading } from "./utils/jumpToHeading";
 
 const VIEWMODE_STORAGE_KEY = "mo-sidebar-viewmode";
 const WIDTH_STORAGE_KEY = "mo-layout-width";
@@ -230,6 +232,12 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  const { followUrlHash, onContentRendered: applyHashOnRender } = useHashNavigation(
+    scrollContainer,
+    activeGroup,
+    activeFileId,
+  );
+
   // A relative Markdown link opened in a new tab lands here with from/open params
   // because the target file has no ID until the server resolves it. Resolve it once
   // on load, then rewrite the URL to the canonical ?file= form.
@@ -246,13 +254,14 @@ export function App() {
         relativeOpen.current = null;
         setInitialFileId(entry.id);
         window.history.replaceState(null, "", `${buildFileUrl(group, entry.id)}${rel.hash}`);
+        followUrlHash();
         loadGroups();
       })
       .catch(() => {
         relativeOpen.current = null;
         window.history.replaceState(null, "", groupToPath(group));
       });
-  }, [loadGroups]);
+  }, [loadGroups, followUrlHash]);
 
   // User-initiated navigation (file/group selection) calls pushState directly at
   // the call site. This effect only reconciles the URL with state for automatic
@@ -445,11 +454,16 @@ export function App() {
 
   const activeHeadingId = useActiveHeading(headingIds, scrollContainer);
 
-  const { captureScrollPosition, onContentRendered } = useScrollRestoration(
+  const { captureScrollPosition, onContentRendered: restoreScrollOnRender } = useScrollRestoration(
     scrollContainer,
     activeHeadingId,
     activeFileId,
   );
+
+  const onContentRendered = useCallback(() => {
+    restoreScrollOnRender();
+    applyHashOnRender();
+  }, [restoreScrollOnRender, applyHashOnRender]);
 
   const nav = useNavigationHistory();
   const pendingRestoreRef = useRef<NavEntry | null>(null);
@@ -474,10 +488,11 @@ export function App() {
         nav.navigate(current);
       }
       window.history.pushState(null, "", `${buildFileUrl(activeGroup, fileId)}${hash}`);
+      followUrlHash();
       setActiveFileId(fileId);
       setPendingSearchHeading(searchHeading);
     },
-    [activeGroup, getCurrentNavEntry, nav],
+    [activeGroup, followUrlHash, getCurrentNavEntry, nav],
   );
 
   const handleFileOpened = useCallback(
@@ -537,9 +552,7 @@ export function App() {
   }, [onContentRendered, scrollContainer]);
 
   const handleHeadingClick = useCallback((id: string) => {
-    const el = document.getElementById(id);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    jumpToHeading(id);
   }, []);
 
   const handleZoom = useCallback((content: ZoomContent) => {

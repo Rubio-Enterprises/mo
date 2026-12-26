@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -38,8 +39,11 @@ func newTestState(t *testing.T) *State {
 		restartCh:           make(chan string, 1),
 		shutdownCh:          make(chan struct{}, 1),
 		watchedDirs:         make(map[string]int),
-		pathAliases:         make(map[string]string),
+		watchTargets:        make(map[string]int),
+		pathAliases:         make(map[string]map[string]struct{}),
 		aliasReverse:        make(map[string]string),
+		watchedFiles:        make(map[string]int),
+		fileWatchTargets:    make(map[string]int),
 		fileChangeDebounce:  defaultFileChangeDebounce,
 		fileChangeTimers:    make(map[string]*time.Timer),
 		checkboxSources:     make(map[string]map[string]bool),
@@ -534,6 +538,125 @@ func TestAddPattern_InitialExpansionNaturalOrder(t *testing.T) {
 		if files[i].Name != name {
 			t.Errorf("group files[%d].Name = %q, want %q", i, files[i].Name, name)
 		}
+	}
+}
+
+func TestAddPattern_RecursiveSymlinkDirectory(t *testing.T) {
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+
+	dir := t.TempDir()
+	targetDir := filepath.Join(dir, "outbound", "task")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "existing.md"), []byte("# Existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "pending", "task")
+	if err := os.MkdirAll(filepath.Dir(linkDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetDir, linkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	secondLinkDir := filepath.Join(dir, "pending", "task-copy")
+	if err := os.Symlink(targetDir, secondLinkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	pattern := filepath.Join(dir, "**", "*.md")
+	if _, err := s.AddPattern(pattern, DefaultGroup); err != nil {
+		t.Fatalf("AddPattern returned error: %v", err)
+	}
+	waitForFilePath(t, s, filepath.Join(linkDir, "existing.md"))
+	waitForFilePath(t, s, filepath.Join(secondLinkDir, "existing.md"))
+
+	path := filepath.Join(targetDir, "created.md")
+	if err := os.WriteFile(path, []byte("# Created"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForFilePath(t, s, filepath.Join(linkDir, "created.md"))
+	waitForFilePath(t, s, filepath.Join(secondLinkDir, "created.md"))
+}
+
+func TestAddPattern_RecursiveSymlinkDirectoryCreatedWhileWatching(t *testing.T) {
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+
+	dir := t.TempDir()
+	targetDir := filepath.Join(dir, "outbound", "task")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existingPath := filepath.Join(targetDir, "existing.md")
+	if err := os.WriteFile(existingPath, []byte("# Existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pattern := filepath.Join(dir, "**", "*.md")
+	if _, err := s.AddPattern(pattern, DefaultGroup); err != nil {
+		t.Fatalf("AddPattern returned error: %v", err)
+	}
+
+	linkDir := filepath.Join(dir, "pending", "task")
+	if err := os.MkdirAll(filepath.Dir(linkDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetDir, linkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	waitForFilePath(t, s, filepath.Join(linkDir, "existing.md"))
+
+	createdPath := filepath.Join(targetDir, "created.md")
+	if err := os.WriteFile(createdPath, []byte("# Created"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForFilePath(t, s, filepath.Join(linkDir, "created.md"))
+}
+
+func TestAddPattern_RecursiveSymlinkCycle(t *testing.T) {
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "nested")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(nested, "note.md")
+	if err := os.WriteFile(path, []byte("# Note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(nested, "back")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	pattern := filepath.Join(dir, "**", "*.md")
+	if _, err := s.AddPattern(pattern, DefaultGroup); err != nil {
+		t.Fatalf("AddPattern returned error: %v", err)
+	}
+	waitForFilePath(t, s, path)
+}
+
+func waitForFilePath(t *testing.T, s *State, path string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		if s.FindFile(FileID(path), DefaultGroup) != nil {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for file %q; groups=%+v", path, s.Groups())
+		default:
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -1786,27 +1909,38 @@ func TestWatchedFile_RetainedAfterAtomicSaveRewrite(t *testing.T) {
 	}
 }
 
-func TestTranslateEventPath(t *testing.T) {
+func TestTranslateEventPaths(t *testing.T) {
 	canonicalDir := filepath.FromSlash("/private/var/foo/docs")
 	originalDir := filepath.FromSlash("/var/foo/docs")
-	s := &State{pathAliases: map[string]string{
-		canonicalDir: originalDir,
+	secondDir := filepath.FromSlash("/tmp/foo/docs")
+	s := &State{pathAliases: map[string]map[string]struct{}{
+		canonicalDir: {originalDir: {}, secondDir: {}},
 	}}
 
 	tests := []struct {
 		name string
 		in   string
-		want string
+		want []string
 	}{
-		{"exact match", canonicalDir, originalDir},
-		{"prefix match for file under aliased dir", filepath.Join(canonicalDir, "new.md"), filepath.Join(originalDir, "new.md")},
-		{"prefix match for nested file", filepath.Join(canonicalDir, "sub", "note.md"), filepath.Join(originalDir, "sub", "note.md")},
-		{"no alias passes through", filepath.FromSlash("/other/path/file.md"), filepath.FromSlash("/other/path/file.md")},
+		{"exact match", canonicalDir, []string{canonicalDir, originalDir, secondDir}},
+		{"prefix match for file under aliased dir", filepath.Join(canonicalDir, "new.md"), []string{filepath.Join(canonicalDir, "new.md"), filepath.Join(originalDir, "new.md"), filepath.Join(secondDir, "new.md")}},
+		{"prefix match for nested file", filepath.Join(canonicalDir, "sub", "note.md"), []string{filepath.Join(canonicalDir, "sub", "note.md"), filepath.Join(originalDir, "sub", "note.md"), filepath.Join(secondDir, "sub", "note.md")}},
+		{"no alias passes through", filepath.FromSlash("/other/path/file.md"), []string{filepath.FromSlash("/other/path/file.md")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := s.translateEventPath(tt.in); got != tt.want {
-				t.Errorf("translateEventPath(%q) = %q, want %q", tt.in, got, tt.want)
+			got := s.translateEventPaths(tt.in)
+			gotSet := make(map[string]bool, len(got))
+			for _, path := range got {
+				gotSet[path] = true
+			}
+			for _, path := range tt.want {
+				if !gotSet[path] {
+					t.Errorf("translateEventPaths(%q) = %q, missing %q", tt.in, got, path)
+				}
+			}
+			if len(got) != len(tt.want) {
+				t.Errorf("translateEventPaths(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
@@ -1825,16 +1959,15 @@ func TestFindRefsByPath_CoversBothPathFormsViaUnion(t *testing.T) {
 				{ID: "canon", Path: canonicalFile},
 			}},
 		},
-		pathAliases: map[string]string{canonicalDir: originalDir},
+		pathAliases: map[string]map[string]struct{}{canonicalDir: {originalDir: {}}},
 	}
 
-	// Simulate the event delivered for canonicalFile and the watchLoop's
-	// union of findRefsByPath(translated) ∪ findRefsByPath(raw).
+	// Simulate the event delivered for canonicalFile and the watchLoop's lookup
+	// across every translated form.
 	eventName := canonicalFile
-	eventPath := s.translateEventPath(eventName)
-	refs := s.findRefsByPath(eventPath)
-	if eventPath != eventName {
-		refs = append(refs, s.findRefsByPath(eventName)...)
+	var refs []fileRef
+	for _, eventPath := range s.translateEventPaths(eventName) {
+		refs = append(refs, s.findRefsByPath(eventPath)...)
 	}
 
 	got := map[string]bool{}
@@ -1848,7 +1981,7 @@ func TestFindRefsByPath_CoversBothPathFormsViaUnion(t *testing.T) {
 
 func TestPathAliasRegisterAndUnregister(t *testing.T) {
 	s := &State{
-		pathAliases:  map[string]string{},
+		pathAliases:  map[string]map[string]struct{}{},
 		aliasReverse: map[string]string{},
 	}
 
@@ -1861,8 +1994,8 @@ func TestPathAliasRegisterAndUnregister(t *testing.T) {
 	}
 
 	s.registerPathAlias(dir, canonical)
-	if got := s.pathAliases[canonical]; got != dir {
-		t.Errorf("pathAliases[%q] = %q, want %q", canonical, got, dir)
+	if _, ok := s.pathAliases[canonical][dir]; !ok {
+		t.Errorf("pathAliases[%q] does not contain %q", canonical, dir)
 	}
 	if got := s.aliasReverse[dir]; got != canonical {
 		t.Errorf("aliasReverse[%q] = %q, want %q", dir, got, canonical)
@@ -2629,6 +2762,607 @@ func TestGroupsReturnsDeepCopies(t *testing.T) {
 	}
 	if final[0].Files[0].ID != entry.ID {
 		t.Fatalf("got file ID %q, want %q", final[0].Files[0].ID, entry.ID)
+	}
+
+	// (c) Slice-valued fields must be cloned too: mutating a returned entry's
+	// Segments in place must not reach internal state.
+	groups3 := s.Groups()
+	wantSegments := slices.Clone(entry.Segments)
+	if len(groups3[0].Files[0].Segments) == 0 {
+		t.Fatal("expected the returned entry to carry Segments")
+	}
+	groups3[0].Files[0].Segments[0] = "mutated-segment"
+
+	afterSegments := s.Groups()
+	if !slices.Equal(afterSegments[0].Files[0].Segments, wantSegments) {
+		t.Fatalf("internal Segments mutated via returned copy: got %v, want %v",
+			afterSegments[0].Files[0].Segments, wantSegments)
+	}
+}
+
+// TestSplitSlashPath verifies that a path is reduced to the components the
+// frontend builds its tree from, for every rooted shape the supported
+// platforms produce.
+func TestSplitSlashPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"posix absolute", "/home/me/docs/a.md", []string{"home", "me", "docs", "a.md"}},
+		{"windows drive", "C:/Users/me/docs/a.md", []string{"C:", "Users", "me", "docs", "a.md"}},
+		{"windows unc", "//server/share/docs/a.md", []string{"server", "share", "docs", "a.md"}},
+		{"redundant separators", "/home//me/a.md", []string{"home", "me", "a.md"}},
+		{"bare name", "a.md", []string{"a.md"}},
+		{"empty", "", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := splitSlashPath(tt.in)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("splitSlashPath(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestAddFile_PopulatesSegments verifies that an added file carries both the
+// OS-native path and its component form, so clients never have to split it
+// themselves.
+func TestAddFile_PopulatesSegments(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "nested", "doc.md")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("# Doc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestState(t)
+	entry, err := s.AddFile(file, DefaultGroup)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if entry.Path != file {
+		t.Errorf("Path = %q, want %q (OS-native)", entry.Path, file)
+	}
+	want := splitSlashPath(filepath.ToSlash(file))
+	if !slices.Equal(entry.Segments, want) {
+		t.Errorf("Segments = %v, want %v", entry.Segments, want)
+	}
+	if got := entry.Segments[len(entry.Segments)-1]; got != "doc.md" {
+		t.Errorf("last segment = %q, want %q", got, "doc.md")
+	}
+}
+
+// walkSymlinkTree must report entries it could not classify instead of
+// dropping them, so that watch teardown can still reach them.
+func TestWalkSymlinkTree_ReportsUnresolvedEntries(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte("# Note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "missing"), dangling); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	var dirs, files []string
+	unresolved, err := walkSymlinkTree(dir, func(p string) {
+		dirs = append(dirs, p)
+	}, func(p string) {
+		files = append(files, p)
+	})
+	if err != nil {
+		t.Fatalf("walkSymlinkTree returned error: %v", err)
+	}
+	if !slices.Contains(unresolved, dangling) {
+		t.Errorf("unresolved = %q, want it to contain %q", unresolved, dangling)
+	}
+	if slices.Contains(dirs, dangling) || slices.Contains(files, dangling) {
+		t.Errorf("dangling symlink must not be visited: dirs=%q files=%q", dirs, files)
+	}
+	if !slices.Contains(files, filepath.Join(dir, "note.md")) {
+		t.Errorf("files = %q, want it to contain note.md", files)
+	}
+}
+
+// A directory that stops resolving after the watch was set up must still have
+// its reference count released when the pattern is removed.
+func TestRemovePattern_ReleasesWatchForUnresolvedDir(t *testing.T) {
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real")
+	if err := os.Mkdir(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	pattern := filepath.Join(dir, "**", "*.md")
+	if _, err := s.AddPattern(pattern, DefaultGroup); err != nil {
+		t.Fatalf("AddPattern returned error: %v", err)
+	}
+
+	s.mu.RLock()
+	_, watched := s.watchedDirs[linkDir]
+	s.mu.RUnlock()
+	if !watched {
+		t.Fatalf("watchedDirs does not contain %q after AddPattern", linkDir)
+	}
+
+	// The symlink now dangles, so the walk can no longer classify it.
+	if err := os.RemoveAll(realDir); err != nil {
+		t.Fatal(err)
+	}
+
+	if !s.RemovePattern(pattern, DefaultGroup) {
+		t.Fatal("RemovePattern returned false")
+	}
+
+	s.mu.RLock()
+	count, stillWatched := s.watchedDirs[linkDir]
+	s.mu.RUnlock()
+	if stillWatched {
+		t.Errorf("watchedDirs[%q] = %d after RemovePattern, want the entry to be gone", linkDir, count)
+	}
+}
+
+// A failed initial expansion must not leave the pattern registered, because
+// nothing would be watching it.
+func TestAddPattern_RollsBackWhenExpansionFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory read permissions are not enforced the same way on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("running as root bypasses directory read permissions")
+	}
+
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+
+	base := filepath.Join(t.TempDir(), "unreadable")
+	if err := os.Mkdir(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Searchable but not readable, so os.Stat succeeds while os.ReadDir fails.
+	if err := os.Chmod(base, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.Chmod(base, 0o755) //nolint:errcheck,gosec // best-effort so TempDir cleanup can proceed
+	})
+
+	pattern := filepath.Join(base, "**", "*.md")
+	if _, err := s.AddPattern(pattern, "scratch"); err == nil {
+		t.Fatal("AddPattern returned no error for an unreadable base directory")
+	}
+
+	if got := s.Patterns(); len(got) != 0 {
+		t.Errorf("Patterns() = %d entries, want 0", len(got))
+	}
+	for _, g := range s.Groups() {
+		if g.Name == "scratch" {
+			t.Error(`group "scratch" was left behind by the failed AddPattern`)
+		}
+	}
+}
+
+func TestFileWatchRefCount(t *testing.T) {
+	t.Run("aliases of one target share a single watch", func(t *testing.T) {
+		s := newTestState(t)
+		canonical := filepath.FromSlash("/canonical/note.md")
+		aliasA := filepath.FromSlash("/alias-a/note.md")
+		aliasB := filepath.FromSlash("/alias-b/note.md")
+
+		s.mu.Lock()
+		s.addFileWatch(aliasA, canonical)
+		s.addFileWatch(aliasB, canonical)
+		got := s.fileWatchTargets[canonical]
+		aliases := len(s.pathAliases[canonical])
+		s.mu.Unlock()
+
+		if got != 2 {
+			t.Errorf("fileWatchTargets[%q] = %d, want 2", canonical, got)
+		}
+		if aliases != 2 {
+			t.Errorf("pathAliases[%q] has %d aliases, want 2", canonical, aliases)
+		}
+
+		// Dropping one alias must keep the target watched for the other.
+		s.mu.Lock()
+		s.removeFileWatch(aliasA)
+		got = s.fileWatchTargets[canonical]
+		_, aliasBStillMapped := s.aliasReverse[aliasB]
+		s.mu.Unlock()
+
+		if got != 1 {
+			t.Errorf("fileWatchTargets[%q] = %d after removing one alias, want 1", canonical, got)
+		}
+		if !aliasBStillMapped {
+			t.Errorf("aliasReverse lost %q while it was still watched", aliasB)
+		}
+
+		s.mu.Lock()
+		s.removeFileWatch(aliasB)
+		_, targetExists := s.fileWatchTargets[canonical]
+		_, canonicalExists := s.pathAliases[canonical]
+		s.mu.Unlock()
+
+		if targetExists {
+			t.Errorf("fileWatchTargets[%q] should be gone once every alias was removed", canonical)
+		}
+		if canonicalExists {
+			t.Errorf("pathAliases[%q] should be gone once every alias was removed", canonical)
+		}
+	})
+
+	t.Run("one path held by several groups is released once", func(t *testing.T) {
+		s := newTestState(t)
+		path := filepath.FromSlash("/plain/note.md")
+
+		s.mu.Lock()
+		s.addFileWatch(path, "")
+		s.addFileWatch(path, "")
+		s.removeFileWatch(path)
+		count := s.watchedFiles[path]
+		s.mu.Unlock()
+
+		if count != 1 {
+			t.Fatalf("watchedFiles[%q] = %d, want 1", path, count)
+		}
+
+		s.mu.Lock()
+		s.removeFileWatch(path)
+		_, exists := s.watchedFiles[path]
+		s.mu.Unlock()
+
+		if exists {
+			t.Errorf("watchedFiles[%q] should be gone at zero", path)
+		}
+	})
+
+	t.Run("no-op for unknown path", func(t *testing.T) {
+		s := newTestState(t)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.removeFileWatch(filepath.FromSlash("/unknown/note.md"))
+	})
+}
+
+func TestRemoveDirWatch_SharedTarget(t *testing.T) {
+	s := newTestState(t)
+	canonical := filepath.FromSlash("/canonical/dir")
+	aliasA := filepath.FromSlash("/alias-a/dir")
+	aliasB := filepath.FromSlash("/alias-b/dir")
+
+	s.mu.Lock()
+	s.watchedDirs[aliasA] = 1
+	s.watchedDirs[aliasB] = 1
+	s.watchTargets[canonical] = 2
+	s.registerPathAlias(aliasA, canonical)
+	s.registerPathAlias(aliasB, canonical)
+	s.mu.Unlock()
+
+	s.removeDirWatch(aliasA)
+
+	s.mu.RLock()
+	got := s.watchTargets[canonical]
+	_, aliasBStillMapped := s.aliasReverse[aliasB]
+	s.mu.RUnlock()
+
+	if got != 1 {
+		t.Errorf("watchTargets[%q] = %d after removing one alias, want 1", canonical, got)
+	}
+	if !aliasBStillMapped {
+		t.Errorf("aliasReverse lost %q while it was still watched", aliasB)
+	}
+
+	s.removeDirWatch(aliasB)
+
+	s.mu.RLock()
+	_, targetExists := s.watchTargets[canonical]
+	_, canonicalExists := s.pathAliases[canonical]
+	s.mu.RUnlock()
+
+	if targetExists {
+		t.Errorf("watchTargets[%q] should be gone once every alias was removed", canonical)
+	}
+	if canonicalExists {
+		t.Errorf("pathAliases[%q] should be gone once every alias was removed", canonical)
+	}
+}
+
+// unregisterPathAlias must keep the canonical entry while other aliases of the
+// same target remain registered.
+func TestUnregisterPathAlias_KeepsCanonicalWhileAliasesRemain(t *testing.T) {
+	s := newTestState(t)
+	canonical := filepath.FromSlash("/canonical/dir")
+	aliasA := filepath.FromSlash("/alias-a/dir")
+	aliasB := filepath.FromSlash("/alias-b/dir")
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.registerPathAlias(aliasA, canonical)
+	s.registerPathAlias(aliasB, canonical)
+
+	s.unregisterPathAlias(aliasA)
+
+	if _, ok := s.pathAliases[canonical][aliasB]; !ok {
+		t.Errorf("pathAliases[%q] lost %q", canonical, aliasB)
+	}
+	if _, ok := s.pathAliases[canonical][aliasA]; ok {
+		t.Errorf("pathAliases[%q] still contains %q", canonical, aliasA)
+	}
+	if _, ok := s.aliasReverse[aliasA]; ok {
+		t.Errorf("aliasReverse still contains %q", aliasA)
+	}
+
+	s.unregisterPathAlias(aliasB)
+
+	if _, ok := s.pathAliases[canonical]; ok {
+		t.Errorf("pathAliases[%q] should be gone once every alias was removed", canonical)
+	}
+}
+
+// Only unresolvable entries that are already tracked as watched directories
+// may reach the directory-watch bookkeeping. A dangling file symlink is
+// unresolvable but was never a watched directory, so it must be skipped.
+func TestWalkDirsForPattern_SkipsUnresolvableNonDirEntries(t *testing.T) {
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(dir, "dangling.md")
+	if err := os.Symlink(filepath.Join(dir, "missing.md"), dangling); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	pattern := filepath.Join(dir, "**", "*.md")
+	if _, err := s.AddPattern(pattern, DefaultGroup); err != nil {
+		t.Fatalf("AddPattern returned error: %v", err)
+	}
+	patterns := s.Patterns()
+	if len(patterns) != 1 {
+		t.Fatalf("Patterns() = %d entries, want 1", len(patterns))
+	}
+
+	var visited []string
+	s.walkDirsForPattern(patterns[0], func(p string) {
+		visited = append(visited, p)
+	})
+
+	if slices.Contains(visited, dangling) {
+		t.Errorf("walkDirsForPattern handed over %q, which is not a watched directory", dangling)
+	}
+	for _, want := range []string{dir, sub} {
+		if !slices.Contains(visited, want) {
+			t.Errorf("walkDirsForPattern did not hand over %q; visited=%q", want, visited)
+		}
+	}
+}
+
+// initGitRepo marks d as a repository root without the git command, and keeps
+// the developer's ~/.gitconfig out of the test.
+func initGitRepo(t *testing.T, d string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	if err := os.Mkdir(filepath.Join(d, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddPattern_GitIgnore(t *testing.T) {
+	d := t.TempDir()
+	initGitRepo(t, d)
+	if err := os.MkdirAll(filepath.Join(d, "node_modules", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for p, c := range map[string]string{
+		".gitignore":          "node_modules\n",
+		"a.md":                "# a",
+		"node_modules/x/b.md": "# b",
+	} {
+		if err := os.WriteFile(filepath.Join(d, p), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pattern := filepath.Join(d, "**", "*.md")
+
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+	entries, err := s.AddPattern(pattern, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || filepath.Base(entries[0].Path) != "a.md" {
+		t.Errorf("default: got %d entries, want only a.md", len(entries))
+	}
+
+	// Files created later follow the same rule.
+	if err := os.MkdirAll(filepath.Join(d, "node_modules", "y"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ignoredNew := filepath.Join(d, "node_modules", "y", "c.md")
+	if err := os.WriteFile(ignoredNew, []byte("# c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.handleCreateForGlobs(filepath.Join(d, "node_modules", "y"))
+	s.handleCreateForGlobs(ignoredNew)
+	visibleNew := filepath.Join(d, "new.md")
+	if err := os.WriteFile(visibleNew, []byte("# new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.handleCreateForGlobs(visibleNew)
+	if got := len(s.groups["default"].Files); got != 2 {
+		t.Errorf("after create events: got %d files, want 2 (a.md, new.md)", got)
+	}
+
+	// Re-adding the same pattern with WithNoIgnore(true) upgrades it in place.
+	entries, err = s.AddPattern(pattern, "default", WithNoIgnore(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Errorf("upgrade to WithNoIgnore: got %d entries, want 4", len(entries))
+	}
+	if got := len(s.groups["default"].Files); got != 4 {
+		t.Errorf("after upgrade: got %d files, want 4", got)
+	}
+	if data := s.snapshotRestoreData(); len(data.NoIgnorePatterns["default"]) != 1 {
+		t.Errorf("NoIgnorePatterns not recorded after upgrade: %v", data.NoIgnorePatterns)
+	}
+	ignoredDirs := []string{
+		filepath.Join(d, "node_modules"),
+		filepath.Join(d, "node_modules", "x"),
+		filepath.Join(d, "node_modules", "y"),
+	}
+	for _, dir := range ignoredDirs {
+		if !s.isWatchedDir(dir) {
+			t.Errorf("after upgrade: %q should be watched", dir)
+		}
+	}
+
+	// Re-adding it without WithNoIgnore downgrades it again, so the last
+	// setting wins. Files already open stay open, but the ignored directories
+	// are no longer watched.
+	if _, err := s.AddPattern(pattern, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(s.groups["default"].Files); got != 4 {
+		t.Errorf("after downgrade: got %d files, want 4", got)
+	}
+	for _, dir := range ignoredDirs {
+		if s.isWatchedDir(dir) {
+			t.Errorf("after downgrade: %q should not be watched", dir)
+		}
+	}
+	if !s.isWatchedDir(d) {
+		t.Errorf("after downgrade: %q should still be watched", d)
+	}
+	if data := s.snapshotRestoreData(); len(data.NoIgnorePatterns) != 0 {
+		t.Errorf("NoIgnorePatterns should be cleared after downgrade: %v", data.NoIgnorePatterns)
+	}
+	if !s.RemovePattern(pattern, "default") {
+		t.Fatal("RemovePattern returned false")
+	}
+	if s.isWatchedDir(d) {
+		t.Errorf("after RemovePattern: %q should not be watched", d)
+	}
+
+	s2 := NewState(ctx)
+	entries, err = s2.AddPattern(pattern, "default", WithNoIgnore(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Errorf("WithNoIgnore: got %d entries, want 4 (a.md, new.md, b.md, c.md)", len(entries))
+	}
+	if data := s2.snapshotRestoreData(); len(data.NoIgnorePatterns["default"]) != 1 {
+		t.Errorf("NoIgnorePatterns not recorded in restore data: %v", data.NoIgnorePatterns)
+	}
+}
+
+func TestAddPattern_DirectIgnoredDirWatchesNewFiles(t *testing.T) {
+	d := t.TempDir()
+	initGitRepo(t, d)
+	ignoredRoot := filepath.Join(d, "node_modules", "pkg")
+	if err := os.MkdirAll(ignoredRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for p, c := range map[string]string{
+		".gitignore":              "node_modules\n",
+		"node_modules/pkg/one.md": "# one",
+	} {
+		if err := os.WriteFile(filepath.Join(d, p), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+	pattern := filepath.Join(ignoredRoot, "**", "*.md")
+	entries, err := s.AddPattern(pattern, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d initial entries, want 1", len(entries))
+	}
+
+	sub := filepath.Join(ignoredRoot, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	two := filepath.Join(sub, "two.md")
+	if err := os.WriteFile(two, []byte("# two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.handleCreateForGlobs(sub)
+
+	three := filepath.Join(ignoredRoot, "three.md")
+	if err := os.WriteFile(three, []byte("# three"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.handleCreateForGlobs(three)
+
+	if got := len(s.groups["default"].Files); got != 3 {
+		t.Errorf("after creating files in directly watched ignored dir: got %d files, want 3", got)
+	}
+}
+
+func TestRemovePattern_ReleasesWatchAfterGitignoreChange(t *testing.T) {
+	d := t.TempDir()
+	initGitRepo(t, d)
+	buildDir := filepath.Join(d, "build")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := donegroup.WithCancel(context.Background())
+	defer cancel()
+
+	s := NewState(ctx)
+	pattern := filepath.Join(d, "**", "*.md")
+	if _, err := s.AddPattern(pattern, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.isWatchedDir(buildDir) {
+		t.Fatalf("expected %q to be watched before .gitignore update", buildDir)
+	}
+
+	if err := os.WriteFile(filepath.Join(d, ".gitignore"), []byte("build\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !s.RemovePattern(pattern, "default") {
+		t.Fatal("RemovePattern returned false")
+	}
+	if s.isWatchedDir(buildDir) {
+		t.Errorf("expected watch on %q to be released by RemovePattern after .gitignore update", buildDir)
 	}
 }
 

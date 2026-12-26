@@ -76,6 +76,9 @@ export default defineConfig({
     // Auto-restore globals stubbed via vi.stubGlobal so tests can't bleed
     // mocked fetch/window state into each other.
     unstubGlobals: true,
+    // Vitest stubs CSS imports (?raw included) unless matched here; the math
+    // test reads the KaTeX stylesheet to check it targets the rendered classes.
+    css: { include: [/katex\.min\.css/] },
     coverage: {
       provider: "v8",
       include: ["src/utils/**", "src/hooks/**", "src/components/**", "src/renderers/**"],

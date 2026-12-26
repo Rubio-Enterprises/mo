@@ -547,7 +547,6 @@ export function MarkdownRenderer({
   searchQuery,
 }: TextRendererProps) {
   const articleRef = useRef<HTMLDivElement>(null);
-  const pendingHashRef = useRef<string>("");
   const [searchHitMarkers, setSearchHitMarkers] = useState<SearchHitMarker[]>([]);
 
   const {
@@ -577,11 +576,10 @@ export function MarkdownRenderer({
     async (e: React.MouseEvent<HTMLAnchorElement>, href: string, hash: string) => {
       e.preventDefault();
       try {
-        pendingHashRef.current = hash;
         const entry = await openRelativeFile(activeGroup, fileId, href);
         onFileOpened?.(entry.id, hash);
       } catch {
-        pendingHashRef.current = "";
+        // the file could not be opened; stay on this one
       }
     },
     [activeGroup, fileId, onFileOpened],
@@ -872,12 +870,6 @@ export function MarkdownRenderer({
   useLayoutEffect(() => {
     if (renderedContent == null) return;
     onContentRenderedRef.current?.();
-    const hash = pendingHashRef.current;
-    if (hash) {
-      pendingHashRef.current = "";
-      const target = document.getElementById(hash.slice(1));
-      target?.scrollIntoView({ behavior: "instant" });
-    }
   }, [renderedContent]);
 
   useLayoutEffect(() => {
@@ -916,7 +908,7 @@ export function MarkdownRenderer({
 
   return (
     <div ref={articleRef} className="relative overflow-visible">
-      <div className="pointer-events-none absolute inset-0 z-10 overflow-visible">
+      <div className="pointer-events-none absolute inset-0 z-10 overflow-visible [overflow-anchor:none]">
         {searchHitMarkers.map((marker, index) => (
           <div
             key={`${marker.top}:${marker.height}:${index}`}
