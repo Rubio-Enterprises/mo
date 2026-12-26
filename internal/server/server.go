@@ -2455,7 +2455,11 @@ func handleFileServe(state *State) http.HandlerFunc {
 			return
 		}
 
+		// The same rule as in handleFileRaw: an HTML or SVG file opened by its own
+		// address must not run script in mo's origin.
+		w.Header().Add("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+
 		http.ServeFile(w, r, entry.Path)
 	}
 }
