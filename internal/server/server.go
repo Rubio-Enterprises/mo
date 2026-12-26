@@ -417,7 +417,7 @@ func (s *State) AddUploadedFile(name, content, groupName string) *FileEntry {
 		s.groups[groupName] = g
 	}
 
-	// Check for a duplicate within the target group only, consistent with AddFile.
+	// Check for duplicate within the target group only (consistent with AddFile)
 	for _, f := range g.Files {
 		if f.ID == id {
 			return f
@@ -672,7 +672,7 @@ func (s *State) RemoveFile(id, groupName string) bool {
 		delete(s.checkboxOrderedKeys, id)
 	}
 
-	// Remove watcher only if no other file references the same path.
+	// Remove watcher only if no other file references the same path
 	if s.watcher != nil && removedPath != "" {
 		stillReferenced := false
 		for _, g := range s.groups {
