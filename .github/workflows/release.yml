@@ -164,6 +164,8 @@ jobs:
     # After a successful release on a tag push, and on a dispatch re-drive where
     # verify/build/release are all skipped.
     if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    # Accepts the release tags above, and `main` for the dispatch re-drive.
+    environment: ci-release
     runs-on: ${{ fromJSON(vars.RUNNERS || '{}').small || fromJSON('["ubuntu-slim"]') }}
     timeout-minutes: 10
     permissions:

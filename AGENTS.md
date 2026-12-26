@@ -184,7 +184,7 @@ The workflow runs four jobs — `verify` → `build` (4-arch matrix) → `releas
 gh workflow run release.yml -f tag=v<X.Y.Z>-strubio.<N>
 ```
 
-On `workflow_dispatch`, `verify`/`build`/`release` are skipped and `bump-tap` recomputes the four checksums from the **published release assets**, so it is correct standalone for any released tag. `release` is also idempotent (`gh release view` → `upload --clobber`, else `create`), so re-running that job is safe too.
+On `workflow_dispatch`, `verify`/`build`/`release` are skipped and `bump-tap` recomputes the four checksums from the **published release assets**, so it is correct standalone for any released tag. `release` is also idempotent (`gh release view` → `upload --clobber`, else `create`), so re-running that job is safe too. `bump-tap` runs in the `ci-release` environment, which accepts only the fork's release tags and `main`, so dispatch from `main`.
 
 This path exists because it was needed: `v1.6.7-strubio.1`'s tap write lost a 71-second race with the rulesets apply that granted the `rubio-tap-push` App its bypass (`.github-private#192`), and the original single-job design left no way to retry — `gh release create` aborted on the release it had already published.
 
