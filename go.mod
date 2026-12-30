@@ -1,9 +1,9 @@
 module github.com/k1LoW/mo
 
-go 1.26.8
+go 1.27.5
 
 require (
-	github.com/bmatcuk/doublestar/v4 v4.10.4
+	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/fswatcher/fswatcher v0.1.0
 	github.com/go-git/go-git/v5 v5.19.3
 	github.com/k1LoW/donegroup v1.10.4
@@ -12,7 +12,7 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/spf13/cobra v1.10.2
 	github.com/yuin/goldmark v1.8.8
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
