@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { FileViewer } from "./FileViewer";
 import { fetchFileContent, openRelativeFile } from "../hooks/useApi";
 import katexCss from "katex/dist/katex.min.css?raw";
+import { dependencies } from "../../package.json";
 
 vi.mock("mermaid", () => ({
   default: {
@@ -160,6 +161,12 @@ describe("FileViewer images", () => {
 });
 
 describe("FileViewer math", () => {
+  it("bundles the KaTeX release line requested by the frontend", () => {
+    // A pnpm override can silently downgrade both the stylesheet and renderer together.
+    const release = dependencies.katex.replace(/^\^/, "").split(".").slice(0, 2).join(".");
+    expect(katexCss).toContain(`.katex-version:after{content:"${release}.`);
+  });
+
   it("renders \\ne with the overlay class the bundled KaTeX stylesheet positions", async () => {
     vi.mocked(fetchFileContent).mockResolvedValue({
       content: "$a \\ne b$",
